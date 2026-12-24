@@ -99,15 +99,27 @@ pub fn set_refresh_hz_quiet(hz: u32) -> Result<EdpMonitor> {
         bail!("refresh rate must be 60 or 120");
     }
     let mon = query_edp_monitor()?;
-    let spec = format!("{},{}@{hz},auto,{}", mon.name, mon.resolution, mon.scale);
-    let status = Command::new("/usr/bin/hyprctl")
-        .args(["keyword", "monitor", &spec])
+    let lua = format!(
+        r#"hl.monitor({{ output = "{}", mode = "{}@{hz}", position = "auto", scale = {} }})"#,
+        mon.name, mon.resolution, mon.scale
+    );
+    let eval_ok = Command::new("/usr/bin/hyprctl")
+        .args(["eval", &lua])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
-        .context("failed to run hyprctl keyword monitor")?;
-    if !status.success() {
-        bail!("hyprctl keyword monitor failed");
+        .is_ok_and(|s| s.success());
+    if !eval_ok {
+        let spec = format!("{},{}@{hz},auto,{}", mon.name, mon.resolution, mon.scale);
+        let status = Command::new("/usr/bin/hyprctl")
+            .args(["keyword", "monitor", &spec])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .context("failed to set Hyprland monitor refresh rate")?;
+        if !status.success() {
+            bail!("hyprctl monitor refresh update failed");
+        }
     }
     Ok(mon)
 }
@@ -142,8 +154,14 @@ pub fn apply_refresh_for_sessions(hz: u32) {
             let Some(mon) = monitors.as_deref().and_then(parse_edp_monitor) else {
                 continue;
             };
-            let spec = format!("{},{}@{hz},auto,{}", mon.name, mon.resolution, mon.scale);
-            let _ = run_as_user_hyprctl(&user, &runtime, &sig, &["keyword", "monitor", &spec]);
+            let lua = format!(
+                r#"hl.monitor({{ output = "{}", mode = "{}@{hz}", position = "auto", scale = {} }})"#,
+                mon.name, mon.resolution, mon.scale
+            );
+            if run_as_user_hyprctl(&user, &runtime, &sig, &["eval", &lua]).is_none() {
+                let spec = format!("{},{}@{hz},auto,{}", mon.name, mon.resolution, mon.scale);
+                let _ = run_as_user_hyprctl(&user, &runtime, &sig, &["keyword", "monitor", &spec]);
+            }
         }
     }
 }

@@ -1044,11 +1044,21 @@ fn wrap_idx(cur: usize, dir: i32, len: usize) -> usize {
 }
 
 fn hide_hypr_scratchpad() {
-    let _ = Command::new("/usr/bin/hyprctl")
-        .args(["dispatch", "togglespecialworkspace", "ghelper"])
+    // Omarchy Hyprland 0.57+ uses Lua expressions for `hyprctl dispatch`;
+    // fall back to classic Hyprlang syntax on non-Lua Hyprland builds.
+    let ok = Command::new("/usr/bin/hyprctl")
+        .args(["dispatch", r#"hl.dsp.workspace.toggle_special("ghelper")"#])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .status();
+        .status()
+        .is_ok_and(|s| s.success());
+    if !ok {
+        let _ = Command::new("/usr/bin/hyprctl")
+            .args(["dispatch", "togglespecialworkspace", "ghelper"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
 }
 
 fn sudo_bin() -> std::path::PathBuf {
