@@ -1,0 +1,2 @@
+# Narrow NOPASSWD entrypoint only. Do not grant `ghelper *`.
+%wheel ALL=(root) NOPASSWD: /usr/local/bin/ghelper root *

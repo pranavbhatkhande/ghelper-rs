@@ -1,0 +1,27 @@
+# Maintainer: ghelper-rs
+pkgname=ghelper
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="G-Helper CLI and power/GPU controller for ASUS ROG laptops on Linux"
+arch=('x86_64')
+url="https://github.com/seerge/g-helper"
+license=('GPL-3.0-only')
+depends=('dbus' 'systemd')
+makedepends=('cargo')
+backup=('etc/ghelper/config.toml')
+options=('!lto')
+
+build() {
+  cd "$startdir/.."
+  cargo build --release --locked
+}
+
+package() {
+  cd "$startdir/.."
+  install -Dm755 "target/release/ghelper" "$pkgdir/usr/local/bin/ghelper"
+  install -Dm644 packaging/config.toml "$pkgdir/etc/ghelper/config.toml"
+  install -Dm644 packaging/99-ghelper-power.rules "$pkgdir/etc/udev/rules.d/99-ghelper-power.rules"
+  install -Dm644 packaging/ghelper-boot.service "$pkgdir/etc/systemd/system/ghelper-boot.service"
+  install -Dm755 packaging/ghelper-gpu.sleep "$pkgdir/usr/lib/systemd/system-sleep/ghelper-gpu"
+  install -Dm440 packaging/ghelper.sudoers "$pkgdir/etc/sudoers.d/ghelper"
+}

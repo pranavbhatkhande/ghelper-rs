@@ -1,0 +1,36 @@
+# Pin Hyprland/Aquamarine to the AMD iGPU when the ASUS hardware MUX is in
+# Hybrid/Standard mode (gpu_mux_mode != 0), so the NVIDIA dGPU can be powered
+# off/on live without restarting the desktop session.
+# When Ultimate (dGPU MUX, gpu_mux_mode=0) is active, leave AQ_DRM_DEVICES unset.
+# To undo this file, move it out of ~/.config/uwsm/env.d/ and log back in.
+ghelper_mux=""
+if [ -r /sys/class/firmware-attributes/asus-armoury/attributes/gpu_mux_mode/current_value ]; then
+  read -r ghelper_mux < /sys/class/firmware-attributes/asus-armoury/attributes/gpu_mux_mode/current_value || true
+fi
+if [ "$ghelper_mux" != "0" ]; then
+  ghelper_igpu=""
+  if [ -e /dev/dri/by-path/pci-0000:65:00.0-card ]; then
+    # Resolve symlink to /dev/dri/cardN because Aquamarine splits AQ_DRM_DEVICES on ':'
+    ghelper_igpu="$(readlink -f /dev/dri/by-path/pci-0000:65:00.0-card 2>/dev/null || true)"
+  else
+    for ghelper_card in /sys/class/drm/card[0-9]; do
+      [ -r "$ghelper_card/device/vendor" ] || continue
+      read -r ghelper_vendor < "$ghelper_card/device/vendor" || continue
+      if [ "$ghelper_vendor" = "0x1002" ]; then
+        ghelper_igpu="/dev/dri/${ghelper_card##*/}"
+        break
+      fi
+    done
+    unset ghelper_card ghelper_vendor
+  fi
+  if [ -n "$ghelper_igpu" ] && [ -c "$ghelper_igpu" ]; then
+    export AQ_DRM_DEVICES="$ghelper_igpu"
+    export LIBVA_DRIVER_NAME=radeonsi
+    export __GLX_VENDOR_LIBRARY_NAME=mesa
+    if [ -r /usr/share/glvnd/egl_vendor.d/50_mesa.json ]; then
+      export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+    fi
+  fi
+  unset ghelper_igpu
+fi
+unset ghelper_mux

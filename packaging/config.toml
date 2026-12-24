@@ -1,0 +1,9 @@
+# G-Helper for Linux — ASUS ROG laptops
+# Managed by `ghelper`. Only gpu_mode is set by default.
+# Per-power-state tables are optional; omitted keys are left untouched.
+
+gpu_mode = "optimized"
+
+[battery]
+
+[ac]

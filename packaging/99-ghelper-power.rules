@@ -1,0 +1,4 @@
+# Automatically apply G-Helper GPU/power policy when AC or USB-C PD power changes.
+# No fixed --unit= name: rapid USB-C PD events serialize on /run/ghelper.lock.
+SUBSYSTEM=="power_supply", ACTION=="change", ENV{POWER_SUPPLY_TYPE}=="Mains|USB", \
+  RUN+="/usr/bin/systemd-run --no-block --collect --description=ghelper-power-apply /usr/local/bin/ghelper root apply-power --udev"
