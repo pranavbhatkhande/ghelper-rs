@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "pranav.ghelper",
+  "name": "G-Helper",
+  "version": "1.0.0",
+  "author": "pranav",
+  "description": "ASUS ROG GPU mode, performance profile, telemetry, and quick controls powered by ghelper-rs",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "G-Helper",
+    "description": "ASUS ROG GPU mode, power profile, and live telemetry",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
