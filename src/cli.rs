@@ -390,6 +390,10 @@ fn run_on_dgpu(sys: &SysRoot, cmd: &[String]) -> Result<()> {
         let err = Command::new("/usr/bin/prime-run")
             .args(cmd)
             .env("__EGL_VENDOR_LIBRARY_FILENAMES", EGL_VENDORS)
+            .env("LIBVA_DRIVER_NAME", "nvidia")
+            .env("NVD_BACKEND", "direct")
+            .env("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", "cuda,vulkan")
+            .env("QT_FFMPEG_ENCODING_HW_DEVICE_TYPES", "cuda,vulkan")
             .exec();
         return Err(err).context("failed to exec /usr/bin/prime-run");
     }
@@ -403,6 +407,10 @@ fn run_on_dgpu(sys: &SysRoot, cmd: &[String]) -> Result<()> {
         .env("__GLX_VENDOR_LIBRARY_NAME", "nvidia")
         .env("__VK_LAYER_NV_optimus", "NVIDIA_only")
         .env("__EGL_VENDOR_LIBRARY_FILENAMES", EGL_VENDORS)
+        .env("LIBVA_DRIVER_NAME", "nvidia")
+        .env("NVD_BACKEND", "direct")
+        .env("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", "cuda,vulkan")
+        .env("QT_FFMPEG_ENCODING_HW_DEVICE_TYPES", "cuda,vulkan")
         .exec();
     Err(err).with_context(|| format!("failed to exec {program}"))
 }

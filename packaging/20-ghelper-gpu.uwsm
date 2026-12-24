@@ -33,6 +33,8 @@ if [ "$ghelper_mux" != "0" ]; then
     elif [ "$ghelper_igpu_vendor" = "0x8086" ]; then
       export LIBVA_DRIVER_NAME=iHD
     fi
+    export QT_FFMPEG_DECODING_HW_DEVICE_TYPES=vulkan,vaapi
+    export QT_FFMPEG_ENCODING_HW_DEVICE_TYPES=vulkan,vaapi
     export __GLX_VENDOR_LIBRARY_NAME=mesa
     if [ -r /usr/share/glvnd/egl_vendor.d/50_mesa.json ]; then
       export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json

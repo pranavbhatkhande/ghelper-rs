@@ -33,7 +33,7 @@ package() {
   install -Dm755 "target/release/ghelper" "$pkgdir/usr/bin/ghelper"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 packaging/config.toml "$pkgdir/etc/ghelper/config.toml"
-  install -Dm644 packaging/72-ghelper-no-dgpu-seat.rules "$pkgdir/usr/lib/udev/rules.d/72-ghelper-no-dgpu-seat.rules"
+  install -Dm644 packaging/69-ghelper-no-dgpu-seat.rules "$pkgdir/usr/lib/udev/rules.d/69-ghelper-no-dgpu-seat.rules"
 
   sed 's|/usr/local/bin/ghelper|/usr/bin/ghelper|g' packaging/99-ghelper-power.rules \
     | install -Dm644 /dev/stdin "$pkgdir/usr/lib/udev/rules.d/99-ghelper-power.rules"
