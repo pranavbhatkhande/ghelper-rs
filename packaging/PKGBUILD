@@ -20,6 +20,7 @@ package() {
   cd "$startdir/.."
   install -Dm755 "target/release/ghelper" "$pkgdir/usr/local/bin/ghelper"
   install -Dm644 packaging/config.toml "$pkgdir/etc/ghelper/config.toml"
+  install -Dm644 packaging/72-ghelper-no-dgpu-seat.rules "$pkgdir/etc/udev/rules.d/72-ghelper-no-dgpu-seat.rules"
   install -Dm644 packaging/99-ghelper-power.rules "$pkgdir/etc/udev/rules.d/99-ghelper-power.rules"
   install -Dm644 packaging/ghelper-boot.service "$pkgdir/etc/systemd/system/ghelper-boot.service"
   install -Dm755 packaging/ghelper-gpu.sleep "$pkgdir/usr/lib/systemd/system-sleep/ghelper-gpu"

@@ -1,0 +1,9 @@
+# In Hybrid/Eco mode (ASUS gpu_mux_mode != 0), keep the NVIDIA DRM KMS node
+# (/dev/dri/card*) off the graphical seat so Hyprland/Aquamarine never
+# hotplug-attaches to it when switching Eco -> Standard (which would otherwise
+# block switching back to Eco without logging out).
+# Render nodes (/dev/dri/renderD*) and /dev/nvidia* stay untouched for prime-run/CUDA.
+# In Ultimate MUX mode (gpu_mux_mode == 0), this rule does nothing so NVIDIA drives the display.
+ACTION=="add|change", SUBSYSTEM=="drm", KERNEL=="card[0-9]*", ATTRS{vendor}=="0x10de", \
+  PROGRAM="/bin/sh -c 'test \"$(cat /sys/class/firmware-attributes/asus-armoury/attributes/gpu_mux_mode/current_value 2>/dev/null)\" != 0'", \
+  TAG-="seat", TAG-="master-of-seat", TAG-="uaccess", ENV{ID_SEAT}="", ENV{ID_FOR_SEAT}=""

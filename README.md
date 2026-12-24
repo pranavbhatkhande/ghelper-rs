@@ -150,6 +150,7 @@ Copy `packaging/20-ghelper-gpu.uwsm` to `~/.config/uwsm/env.d/20-ghelper-gpu` (a
 
 - Resolves the AMD iGPU card via `readlink -f` to `/dev/dri/cardN` before exporting `AQ_DRM_DEVICES` (**critical:** Hyprland/Aquamarine splits `AQ_DRM_DEVICES` on `:`, so passing `/dev/dri/by-path/pci-0000:65:00.0-card` directly crashes Hyprland on login).
 - Exports `LIBVA_DRIVER_NAME=radeonsi`, `__GLX_VENDOR_LIBRARY_NAME=mesa`, and `__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json` when `gpu_mux_mode != 0` so Hyprland doesn't load `libEGL_nvidia.so` or hold `/dev/nvidia0` open (`ghelper run` restores `10_nvidia.json` for offloaded apps).
+- `/etc/udev/rules.d/72-ghelper-no-dgpu-seat.rules` keeps the NVIDIA KMS node (`/dev/dri/card*`) off the graphical seat whenever `gpu_mux_mode != 0` so Aquamarine doesn't hotplug-attach to it after an Eco → Standard switch (leaving `/dev/dri/renderD*` and `/dev/nvidia*` fully available for `prime-run`/CUDA, and doing nothing in Ultimate MUX mode).
 - Move `~/.config/uwsm/env.d/20-ghelper-gpu` out of `env.d/` and log back in to revert.
 
 On Omarchy hybrid laptops where `/usr/share/omarchy/default/hypr/nvidia.lua` misdetects the dGPU as the display GPU, also override `LIBVA_DRIVER_NAME`, `__GLX_VENDOR_LIBRARY_NAME`, and `NVD_BACKEND` in `~/.config/hypr/hyprland.lua` when `gpu_mux_mode != 0`.

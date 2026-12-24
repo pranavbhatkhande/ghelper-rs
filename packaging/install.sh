@@ -22,6 +22,7 @@ install -Dm644 "$ROOT/packaging/config.toml" /etc/ghelper/config.toml.default
 if [[ ! -f /etc/ghelper/config.toml ]]; then
   install -Dm644 "$ROOT/packaging/config.toml" /etc/ghelper/config.toml
 fi
+install -Dm644 "$ROOT/packaging/72-ghelper-no-dgpu-seat.rules" /etc/udev/rules.d/72-ghelper-no-dgpu-seat.rules
 install -Dm644 "$ROOT/packaging/99-ghelper-power.rules" /etc/udev/rules.d/99-ghelper-power.rules
 install -Dm644 "$ROOT/packaging/ghelper-boot.service" /etc/systemd/system/ghelper-boot.service
 install -Dm755 "$ROOT/packaging/ghelper-gpu.sleep" /usr/lib/systemd/system-sleep/ghelper-gpu

@@ -9,6 +9,7 @@ fi
 
 systemctl disable --now ghelper-boot.service 2>/dev/null || true
 rm -f /usr/local/bin/ghelper
+rm -f /etc/udev/rules.d/72-ghelper-no-dgpu-seat.rules
 rm -f /etc/udev/rules.d/99-ghelper-power.rules
 rm -f /etc/systemd/system/ghelper-boot.service
 rm -f /usr/lib/systemd/system-sleep/ghelper-gpu
