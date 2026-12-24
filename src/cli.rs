@@ -32,6 +32,12 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Launch interactive G-Helper TUI dashboard
+    Tui {
+        /// Hide Hyprland special workspace on q/Esc instead of exiting (Shift+Q exits)
+        #[arg(long)]
+        persistent: bool,
+    },
     /// GPU mode control
     Gpu {
         #[command(subcommand)]
@@ -179,6 +185,7 @@ pub fn run() -> Result<()> {
     let sys = SysRoot::from_env();
     match cli.command.unwrap_or(Commands::Status { json: false }) {
         Commands::Status { json } => print_status(&sys, json),
+        Commands::Tui { persistent } => crate::tui::run(persistent),
         Commands::Gpu { cmd } => gpu_cmd(&sys, cmd.unwrap_or(GpuCmd::Status)),
         Commands::Eco { force } => invoke_root(&["eco"], force, false),
         Commands::Standard => invoke_root(&["standard"], false, false),

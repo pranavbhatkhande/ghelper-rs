@@ -7,3 +7,4 @@ pub mod notify;
 pub mod proc_gpu;
 pub mod status;
 pub mod sysfs;
+pub mod tui;

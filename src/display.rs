@@ -79,27 +79,37 @@ pub fn parse_edp_monitor(text: &str) -> Option<EdpMonitor> {
 }
 
 pub fn set_refresh_hz(hz: u32) -> Result<()> {
-    if hz != 60 && hz != 120 {
-        bail!("refresh rate must be 60 or 120");
-    }
     if unsafe { libc::geteuid() } == 0 {
+        if hz != 60 && hz != 120 {
+            bail!("refresh rate must be 60 or 120");
+        }
         apply_refresh_for_sessions(hz);
         return Ok(());
     }
-    let mon = query_edp_monitor()?;
-    let spec = format!("{},{}@{hz},auto,{}", mon.name, mon.resolution, mon.scale);
-    let status = Command::new("/usr/bin/hyprctl")
-        .args(["keyword", "monitor", &spec])
-        .status()
-        .context("failed to run hyprctl keyword monitor")?;
-    if !status.success() {
-        bail!("hyprctl keyword monitor failed");
-    }
+    let mon = set_refresh_hz_quiet(hz)?;
     println!(
         "Internal display ({}) set to {} @ {hz}Hz (scale {}).",
         mon.name, mon.resolution, mon.scale
     );
     Ok(())
+}
+
+pub fn set_refresh_hz_quiet(hz: u32) -> Result<EdpMonitor> {
+    if hz != 60 && hz != 120 {
+        bail!("refresh rate must be 60 or 120");
+    }
+    let mon = query_edp_monitor()?;
+    let spec = format!("{},{}@{hz},auto,{}", mon.name, mon.resolution, mon.scale);
+    let status = Command::new("/usr/bin/hyprctl")
+        .args(["keyword", "monitor", &spec])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .context("failed to run hyprctl keyword monitor")?;
+    if !status.success() {
+        bail!("hyprctl keyword monitor failed");
+    }
+    Ok(mon)
 }
 
 pub fn apply_refresh_for_sessions(hz: u32) {

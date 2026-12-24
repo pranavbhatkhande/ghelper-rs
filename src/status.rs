@@ -49,6 +49,17 @@ pub struct StatusReport {
 }
 
 pub fn collect(sys: &SysRoot) -> StatusReport {
+    collect_with_options(sys, true)
+}
+
+/// Fast telemetry collection for the always-running TUI tick: skips external
+/// CLI subprocesses (`asusctl slash get`, `hyprctl`) so background ticks do
+/// pure sysfs/proc/D-Bus reads with zero forks and never wake D3cold.
+pub fn collect_fast(sys: &SysRoot) -> StatusReport {
+    collect_with_options(sys, false)
+}
+
+fn collect_with_options(sys: &SysRoot, query_external_cli: bool) -> StatusReport {
     let cfg_path = if sys.is_live() {
         config_path_for_euid(unsafe { libc::geteuid() })
     } else {
@@ -90,14 +101,18 @@ pub fn collect(sys: &SysRoot) -> StatusReport {
         .and_then(|d| d.get_profile().ok())
         .map(|p| p.as_str().to_string());
     let profile_powerprofiles = dbus.as_ref().and_then(|d| d.active_profile().ok());
-    let display = if sys.is_live() {
+    let display = if sys.is_live() && query_external_cli {
         query_edp_monitor()
             .ok()
             .map(|m| format!("{}: {}", m.name, m.short_mode()))
     } else {
         None
     };
-    let slash = if sys.is_live() { slash_label() } else { None };
+    let slash = if sys.is_live() && query_external_cli {
+        slash_label()
+    } else {
+        None
+    };
 
     StatusReport {
         power_source: power.label(),
