@@ -109,7 +109,7 @@ fn switch_to_eco_locked(sys: &SysRoot, force: bool, notify: bool) -> Result<EcoO
     let mux = sys.armoury_i32("gpu_mux_mode").unwrap_or(1);
     if mux == 0 {
         eprintln!(
-            "Hardware MUX is set to Ultimate (RTX 5070 Ti driving internal display). Run 'ghelper gpu standard' or 'ghelper gpu optimized' and reboot first."
+            "Hardware MUX is set to Ultimate (NVIDIA dGPU driving internal display). Run 'ghelper gpu standard' or 'ghelper gpu optimized' and reboot first."
         );
         return Ok(EcoOutcome::BlockedByMux);
     }
@@ -118,7 +118,7 @@ fn switch_to_eco_locked(sys: &SysRoot, force: bool, notify: bool) -> Result<EcoO
     let dgpu_dis = sys.armoury_i32("dgpu_disable").unwrap_or(0);
     if dgpu_dis == 1 && !topo.present && sys.nvidia_modules_loaded().is_empty() {
         stop_nvidia_services(sys);
-        println!("Already in Eco mode (RTX 5070 Ti powered off).");
+        println!("Already in Eco mode (NVIDIA dGPU powered off).");
         return Ok(EcoOutcome::AlreadyEco);
     }
 
@@ -131,16 +131,16 @@ fn switch_to_eco_locked(sys: &SysRoot, force: bool, notify: bool) -> Result<EcoO
 
     if !protected.is_empty() {
         eprintln!(
-            "Display compositor is still holding the RTX 5070 Ti open: {}",
+            "Display compositor is still holding the NVIDIA dGPU open: {}",
             format_proc_list(&protected)
         );
         eprintln!(
-            "Log out and back in (or reboot) once so Hyprland starts on AMD iGPU only (via ~/.config/uwsm/env.d/20-ghelper-gpu)."
+            "Log out and back in (or reboot) once so your compositor starts on the iGPU only (see packaging/20-ghelper-gpu.uwsm)."
         );
         if notify && sys.is_live() {
             send_desktop(
                 "G-Helper: Log out once to enable live Eco",
-                "Hyprland is still holding the dGPU from an older session.",
+                "Display compositor is still holding the dGPU from an older session.",
                 "normal",
             );
         }
@@ -160,7 +160,7 @@ fn switch_to_eco_locked(sys: &SysRoot, force: bool, notify: bool) -> Result<EcoO
                 return Ok(EcoOutcome::BlockedByApps(still_apps));
             }
         } else {
-            eprintln!("RTX 5070 Ti is in use by: {}", format_proc_list(&apps));
+            eprintln!("NVIDIA dGPU is in use by: {}", format_proc_list(&apps));
             eprintln!("Close those apps or run 'ghelper gpu eco --force' (or 'ghelper gpu kill').");
             if notify && sys.is_live() {
                 send_desktop(
@@ -195,6 +195,9 @@ fn switch_to_eco_locked(sys: &SysRoot, force: bool, notify: bool) -> Result<EcoO
         return Ok(EcoOutcome::ModulesBusy(remaining));
     }
 
+    if topo.present {
+        sys.save_dgpu_topology(&topo);
+    }
     sys.remove_pci(&topo.audio_addr)?;
     sys.remove_pci(&topo.pci_addr)?;
     if sys.is_live() {
@@ -202,11 +205,11 @@ fn switch_to_eco_locked(sys: &SysRoot, force: bool, notify: bool) -> Result<EcoO
     }
 
     sys.write_armoury("dgpu_disable", 1)?;
-    println!("Switched to Eco mode: RTX 5070 Ti powered off (AMD Radeon 890M iGPU only).");
+    println!("Switched to Eco mode: NVIDIA dGPU powered off (iGPU only).");
     if notify && sys.is_live() {
         send_desktop(
             "G-Helper: Eco Mode",
-            "On battery — RTX 5070 Ti powered off (AMD iGPU only).",
+            "On battery — NVIDIA dGPU powered off (iGPU only).",
             "low",
         );
     }
@@ -272,10 +275,11 @@ fn switch_to_standard_locked(sys: &SysRoot, notify: bool) -> Result<StandardOutc
     let mods_loaded = !sys.nvidia_modules_loaded().is_empty();
 
     if dgpu_dis == 0 && topo.present && mods_loaded {
+        sys.save_dgpu_topology(&topo);
         let _ = sys.set_power_control_auto(&topo.pci_addr);
         let _ = sys.set_power_control_auto(&topo.audio_addr);
         sync_nvidia_powerd(sys);
-        println!("Already in Standard (Hybrid) mode (RTX 5070 Ti enabled).");
+        println!("Already in Standard (Hybrid) mode (NVIDIA dGPU enabled).");
         return Ok(StandardOutcome::AlreadyStandard);
     }
 
@@ -288,7 +292,7 @@ fn switch_to_standard_locked(sys: &SysRoot, notify: bool) -> Result<StandardOutc
 
     topo = sys.detect_dgpu_pci();
     if !topo.present {
-        sys.rescan_pci(&topo.bridge_addr)?;
+        sys.rescan_pci(topo.bridge_addr.as_deref())?;
         if sys.is_live() {
             for attempt in 1..=20 {
                 topo = sys.detect_dgpu_pci();
@@ -305,20 +309,21 @@ fn switch_to_standard_locked(sys: &SysRoot, notify: bool) -> Result<StandardOutc
 
     topo = sys.detect_dgpu_pci();
     if !topo.present {
-        bail!("RTX 5070 Ti did not re-enumerate on PCIe bus after enabling dgpu_disable=0.");
+        bail!("NVIDIA dGPU did not re-enumerate on PCIe bus after enabling dgpu_disable=0.");
     }
 
+    sys.save_dgpu_topology(&topo);
     sys.set_power_control_auto(&topo.pci_addr)?;
     sys.set_power_control_auto(&topo.audio_addr)?;
 
     load_nvidia_modules(sys);
     sync_nvidia_powerd(sys);
 
-    println!("Switched to Standard (Hybrid) mode: RTX 5070 Ti ready (use prime-run / CUDA).");
+    println!("Switched to Standard (Hybrid) mode: NVIDIA dGPU ready (use ghelper run / CUDA).");
     if notify && sys.is_live() {
         send_desktop(
             "G-Helper: Standard Mode",
-            "Connected to power — RTX 5070 Ti enabled.",
+            "Connected to power — NVIDIA dGPU enabled.",
             "low",
         );
     }
@@ -339,7 +344,7 @@ pub fn switch_to_ultimate(sys: &SysRoot, do_reboot: bool) -> Result<()> {
     sys.write_armoury("gpu_mux_mode", 0)?;
     persist_gpu_mode_locked(sys, GpuPolicy::Ultimate)?;
     println!(
-        "Hardware MUX switched to Ultimate (RTX 5070 Ti direct to display). Reboot required to apply."
+        "Hardware MUX switched to Ultimate (NVIDIA dGPU direct to display). Reboot required to apply."
     );
     if do_reboot && sys.is_live() {
         let _ = Command::new("/usr/bin/systemctl").arg("reboot").status();

@@ -6,6 +6,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_CONFIG_PATH: &str = "/etc/ghelper/config.toml";
+pub const MIN_REFRESH_HZ: u32 = 30;
+pub const MAX_REFRESH_HZ: u32 = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -202,7 +204,9 @@ fn set_pref_field(prefs: &mut PowerStatePrefs, field: &str, value: &str) -> Resu
             prefs.refresh_hz = if clear {
                 None
             } else {
-                Some(value.parse().context("refresh_hz must be 60 or 120")?)
+                Some(value.parse().with_context(|| {
+                    format!("refresh_hz must be between {MIN_REFRESH_HZ} and {MAX_REFRESH_HZ}")
+                })?)
             };
         }
         "overdrive" => {
@@ -235,10 +239,9 @@ fn set_pref_field(prefs: &mut PowerStatePrefs, field: &str, value: &str) -> Resu
 
 fn validate_refresh(hz: Option<u32>) -> Result<()> {
     if let Some(hz) = hz
-        && hz != 60
-        && hz != 120
+        && !(MIN_REFRESH_HZ..=MAX_REFRESH_HZ).contains(&hz)
     {
-        bail!("refresh_hz must be 60 or 120, got {hz}");
+        bail!("refresh_hz must be between {MIN_REFRESH_HZ} and {MAX_REFRESH_HZ}, got {hz}");
     }
     Ok(())
 }

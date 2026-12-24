@@ -136,7 +136,7 @@ BarWidget {
 
   Process {
     id: statusProc
-    command: ["/usr/local/bin/ghelper", "status", "--json"]
+    command: ["ghelper", "status", "--json"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.applyStatusOutput(text)
@@ -165,7 +165,7 @@ BarWidget {
 
   Process {
     id: tuiProc
-    command: ["/usr/bin/hyprctl", "dispatch", "hl.dsp.workspace.toggle_special(\"ghelper\")"]
+    command: ["hyprctl", "dispatch", "hl.dsp.workspace.toggle_special(\"ghelper\")"]
   }
 
   WidgetButton {
@@ -296,10 +296,10 @@ BarWidget {
             { value: "ultimate",  label: strings.t("gpu.ultimate") }
           ]
           onChanged: function(val) {
-            if (val === "optimized") root.runAction(["/usr/local/bin/ghelper", "gpu", "optimized"], "Optimized")
-            else if (val === "eco") root.runAction(["/usr/local/bin/ghelper", "gpu", "eco"], "Eco")
-            else if (val === "standard") root.runAction(["/usr/local/bin/ghelper", "gpu", "standard"], "Standard")
-            else if (val === "ultimate") root.runAction(["/usr/local/bin/ghelper", "gpu", "ultimate"], "Ultimate")
+            if (val === "optimized") root.runAction(["ghelper", "gpu", "optimized"], "Optimized")
+            else if (val === "eco") root.runAction(["ghelper", "gpu", "eco"], "Eco")
+            else if (val === "standard") root.runAction(["ghelper", "gpu", "standard"], "Standard")
+            else if (val === "ultimate") root.runAction(["ghelper", "gpu", "ultimate"], "Ultimate")
           }
         }
       }
@@ -329,9 +329,9 @@ BarWidget {
             { value: "performance", label: strings.t("profile.performance") }
           ]
           onChanged: function(val) {
-            if (val === "quiet") root.runAction(["/usr/local/bin/ghelper", "profile", "quiet"], "Quiet")
-            else if (val === "balanced") root.runAction(["/usr/local/bin/ghelper", "profile", "balanced"], "Balanced")
-            else if (val === "performance") root.runAction(["/usr/local/bin/ghelper", "profile", "performance"], "Turbo")
+            if (val === "quiet") root.runAction(["ghelper", "profile", "quiet"], "Quiet")
+            else if (val === "balanced") root.runAction(["ghelper", "profile", "balanced"], "Balanced")
+            else if (val === "performance") root.runAction(["ghelper", "profile", "performance"], "Turbo")
           }
         }
       }
@@ -363,8 +363,8 @@ BarWidget {
               { value: "120", label: "120Hz" }
             ]
             onChanged: function(val) {
-              if (val === "60") root.runAction(["/usr/local/bin/ghelper", "refresh", "60"], "60Hz")
-              else if (val === "120") root.runAction(["/usr/local/bin/ghelper", "refresh", "120"], "120Hz")
+              if (val === "60") root.runAction(["ghelper", "refresh", "60"], "60Hz")
+              else if (val === "120") root.runAction(["ghelper", "refresh", "120"], "120Hz")
             }
           }
         }
@@ -392,9 +392,9 @@ BarWidget {
               { value: "100", label: "100%" }
             ]
             onChanged: function(val) {
-              if (val === "60") root.runAction(["/usr/local/bin/ghelper", "battery", "limit", "60"], "60%")
-              else if (val === "80") root.runAction(["/usr/local/bin/ghelper", "battery", "limit", "80"], "80%")
-              else if (val === "100") root.runAction(["/usr/local/bin/ghelper", "battery", "limit", "100"], "100%")
+              if (val === "60") root.runAction(["ghelper", "battery", "limit", "60"], "60%")
+              else if (val === "80") root.runAction(["ghelper", "battery", "limit", "80"], "80%")
+              else if (val === "100") root.runAction(["ghelper", "battery", "limit", "100"], "100%")
             }
           }
         }
@@ -411,7 +411,7 @@ BarWidget {
           foreground: Commons.Color.popups.text
           text: root.boostOn ? strings.t("boost.on") : strings.t("boost.off")
           onClicked: root.runAction(
-            ["/usr/local/bin/ghelper", "boost", root.boostOn ? "off" : "on"],
+            ["ghelper", "boost", root.boostOn ? "off" : "on"],
             root.boostOn ? "Boost OFF" : "Boost ON"
           )
         }
@@ -422,7 +422,7 @@ BarWidget {
           foreground: Commons.Color.popups.text
           text: root.overdriveOn ? strings.t("overdrive.on") : strings.t("overdrive.off")
           onClicked: root.runAction(
-            ["/usr/local/bin/ghelper", "overdrive", root.overdriveOn ? "off" : "on"],
+            ["ghelper", "overdrive", root.overdriveOn ? "off" : "on"],
             root.overdriveOn ? "Overdrive OFF" : "Overdrive ON"
           )
         }
@@ -446,7 +446,7 @@ BarWidget {
           bordered: true
           foreground: Commons.Color.urgent
           text: strings.t("action.stopApps")
-          onClicked: root.runAction(["/usr/local/bin/ghelper", "gpu", "kill"], "Stop GPU Apps")
+          onClicked: root.runAction(["ghelper", "gpu", "kill"], "Stop GPU Apps")
         }
       }
 

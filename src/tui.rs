@@ -1,3 +1,4 @@
+use crate::cli::sudo_binary_path;
 use crate::dbus_client::{DbusClient, PlatformProfile, fan_preset_points};
 use crate::display::{query_edp_monitor, set_refresh_hz_quiet};
 use crate::status::{self, StatusReport};
@@ -16,7 +17,6 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Axis, Block, Borders, Chart, Dataset, GraphType, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
 use std::io::{self, Stdout};
-use std::path::Path;
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 const GPU_MODES: [&str; 4] = ["Optimized", "Eco", "Standard", "Ultimate"];
 const PROFILES: [&str; 3] = ["Quiet", "Balanced", "Performance"];
-const REFRESH_RATES: [u32; 2] = [60, 120];
+const DEFAULT_REFRESH_RATES: [u32; 2] = [60, 120];
 const BAT_LIMITS: [u8; 3] = [60, 80, 100];
 const KBD_LEVELS: [&str; 4] = ["off", "low", "med", "high"];
 const AURA_EFFECTS: [&str; 5] = ["static", "breathe", "rainbow", "pulse", "comet"];
@@ -42,11 +42,18 @@ struct ActionResult {
 
 #[derive(Debug, Clone)]
 enum Action {
-    GpuMode { mode: &'static str, force: bool },
+    GpuMode {
+        mode: &'static str,
+        force: bool,
+    },
     KillGpuApps,
     Profile(&'static str),
     Boost(bool),
-    Armoury { attr: &'static str, value: i32, label: &'static str },
+    Armoury {
+        attr: &'static str,
+        value: i32,
+        label: &'static str,
+    },
     RefreshHz(u32),
     BatteryLimit(u8),
     BatteryOneshot,
@@ -54,7 +61,10 @@ enum Action {
     AuraEffect(&'static str),
     SlashMode(&'static str),
     FanPreset(&'static str),
-    AutoToggle { feature: &'static str, on: bool },
+    AutoToggle {
+        feature: &'static str,
+        on: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -93,6 +103,7 @@ struct App {
 
     // Panel 2: Display & Battery
     disp_row: usize,
+    refresh_rates: Vec<u32>,
     refresh_idx: usize,
     overdrive_on: bool,
     bat_idx: usize,
@@ -128,6 +139,13 @@ impl App {
         let report = status::collect(&sys);
         let (tx, rx) = mpsc::channel();
 
+        let detected_rates = query_edp_monitor()
+            .ok()
+            .map(|m| m.available_rates)
+            .filter(|r| !r.is_empty())
+            .unwrap_or_else(|| DEFAULT_REFRESH_RATES.to_vec());
+        let default_refresh_idx = detected_rates.len().saturating_sub(1);
+
         let mut app = Self {
             sys,
             persistent,
@@ -139,12 +157,33 @@ impl App {
             cpu_row: 0,
             profile_idx: 0,
             boost_on: true,
-            ppt_spl: BoundedInt { value: 35, min: 15, max: 80, step: 5 },
-            ppt_sppt: BoundedInt { value: 35, min: 25, max: 80, step: 5 },
-            ppt_fppt: BoundedInt { value: 65, min: 35, max: 80, step: 5 },
-            nv_temp: BoundedInt { value: 87, min: 75, max: 87, step: 1 },
+            ppt_spl: BoundedInt {
+                value: 35,
+                min: 15,
+                max: 80,
+                step: 5,
+            },
+            ppt_sppt: BoundedInt {
+                value: 35,
+                min: 25,
+                max: 80,
+                step: 5,
+            },
+            ppt_fppt: BoundedInt {
+                value: 65,
+                min: 35,
+                max: 80,
+                step: 5,
+            },
+            nv_temp: BoundedInt {
+                value: 87,
+                min: 75,
+                max: 87,
+                step: 1,
+            },
             disp_row: 0,
-            refresh_idx: 1,
+            refresh_rates: detected_rates,
+            refresh_idx: default_refresh_idx,
             overdrive_on: true,
             bat_idx: 2,
             light_row: 0,
@@ -218,18 +257,22 @@ impl App {
         }
         self.auto_refresh =
             self.report.auto_refresh_battery.is_some() || self.report.auto_refresh_ac.is_some();
-        self.auto_overdrive = self.report.auto_overdrive_battery.is_some()
-            || self.report.auto_overdrive_ac.is_some();
+        self.auto_overdrive =
+            self.report.auto_overdrive_battery.is_some() || self.report.auto_overdrive_ac.is_some();
         self.auto_boost =
             self.report.auto_boost_battery.is_some() || self.report.auto_boost_ac.is_some();
 
         if full {
             if let Some(ref d) = self.report.display {
                 self.cached_display = Some(d.clone());
-                if d.contains("@60") {
-                    self.refresh_idx = 0;
-                } else if d.contains("@120") {
-                    self.refresh_idx = 1;
+                if let Some(hz) = parse_hz_from_display(d) {
+                    if !self.refresh_rates.contains(&hz) {
+                        self.refresh_rates.push(hz);
+                        self.refresh_rates.sort_unstable();
+                    }
+                    if let Some(pos) = self.refresh_rates.iter().position(|&r| r == hz) {
+                        self.refresh_idx = pos;
+                    }
                 }
             }
             if let Some(ref s) = self.report.slash {
@@ -316,7 +359,9 @@ impl App {
                 _ => {}
             },
             2 => match self.disp_row {
-                0 => self.refresh_idx = wrap_idx(self.refresh_idx, dir, REFRESH_RATES.len()),
+                0 => {
+                    self.refresh_idx = wrap_idx(self.refresh_idx, dir, self.refresh_rates.len());
+                }
                 1 => self.overdrive_on = !self.overdrive_on,
                 2 => self.bat_idx = wrap_idx(self.bat_idx, dir, BAT_LIMITS.len()),
                 _ => {}
@@ -366,27 +411,43 @@ impl App {
                     let on = self.boost_on;
                     self.dispatch(
                         Action::Boost(on),
-                        if on { "enabling CPU boost" } else { "disabling CPU boost" },
+                        if on {
+                            "enabling CPU boost"
+                        } else {
+                            "disabling CPU boost"
+                        },
                     );
                 }
                 2 => {
                     let v = self.ppt_spl.value;
                     self.dispatch(
-                        Action::Armoury { attr: "ppt_pl1_spl", value: v, label: "PPT SPL" },
+                        Action::Armoury {
+                            attr: "ppt_pl1_spl",
+                            value: v,
+                            label: "PPT SPL",
+                        },
                         &format!("setting PPT SPL to {v}W"),
                     );
                 }
                 3 => {
                     let v = self.ppt_sppt.value;
                     self.dispatch(
-                        Action::Armoury { attr: "ppt_pl2_sppt", value: v, label: "PPT SPPT" },
+                        Action::Armoury {
+                            attr: "ppt_pl2_sppt",
+                            value: v,
+                            label: "PPT SPPT",
+                        },
                         &format!("setting PPT SPPT to {v}W"),
                     );
                 }
                 4 => {
                     let v = self.ppt_fppt.value;
                     self.dispatch(
-                        Action::Armoury { attr: "ppt_pl3_fppt", value: v, label: "PPT FPPT" },
+                        Action::Armoury {
+                            attr: "ppt_pl3_fppt",
+                            value: v,
+                            label: "PPT FPPT",
+                        },
                         &format!("setting PPT FPPT to {v}W"),
                     );
                 }
@@ -405,7 +466,11 @@ impl App {
             },
             2 => match self.disp_row {
                 0 => {
-                    let hz = REFRESH_RATES[self.refresh_idx];
+                    let hz = self
+                        .refresh_rates
+                        .get(self.refresh_idx)
+                        .copied()
+                        .unwrap_or(60);
                     self.dispatch(Action::RefreshHz(hz), &format!("setting display to {hz}Hz"));
                 }
                 1 => {
@@ -416,7 +481,11 @@ impl App {
                             value: i32::from(on),
                             label: "Panel Overdrive",
                         },
-                        if on { "enabling overdrive" } else { "disabling overdrive" },
+                        if on {
+                            "enabling overdrive"
+                        } else {
+                            "disabling overdrive"
+                        },
                     );
                 }
                 2 => {
@@ -445,7 +514,10 @@ impl App {
                 }
                 2 => {
                     let mode = SLASH_MODES[self.slash_idx];
-                    self.dispatch(Action::SlashMode(mode), &format!("setting Slash LED to {mode}"));
+                    self.dispatch(
+                        Action::SlashMode(mode),
+                        &format!("setting Slash LED to {mode}"),
+                    );
                 }
                 3 => {
                     let on = self.boot_sound_on;
@@ -455,14 +527,21 @@ impl App {
                             value: i32::from(on),
                             label: "Boot Sound",
                         },
-                        if on { "enabling boot sound" } else { "disabling boot sound" },
+                        if on {
+                            "enabling boot sound"
+                        } else {
+                            "disabling boot sound"
+                        },
                     );
                 }
                 _ => {}
             },
             4 => {
                 let preset = FAN_PRESETS[self.fan_idx];
-                self.dispatch(Action::FanPreset(preset), &format!("applying fan preset {preset}"));
+                self.dispatch(
+                    Action::FanPreset(preset),
+                    &format!("applying fan preset {preset}"),
+                );
             }
             5 => {
                 let (feature, on) = match self.auto_row {
@@ -472,7 +551,10 @@ impl App {
                 };
                 self.dispatch(
                     Action::AutoToggle { feature, on },
-                    &format!("updating auto {feature} = {}", if on { "on" } else { "off" }),
+                    &format!(
+                        "updating auto {feature} = {}",
+                        if on { "on" } else { "off" }
+                    ),
                 );
             }
             _ => {}
@@ -518,7 +600,10 @@ impl App {
             KeyCode::Char('f') => {
                 self.gpu_idx = 1;
                 self.dispatch(
-                    Action::GpuMode { mode: "eco", force: true },
+                    Action::GpuMode {
+                        mode: "eco",
+                        force: true,
+                    },
                     "forcing Eco mode (stopping dGPU apps)",
                 );
             }
@@ -612,14 +697,14 @@ fn draw(f: &mut Frame, app: &App) {
 
 fn draw_header(f: &mut Frame, app: &App, area: Rect) {
     let r = &app.report;
-    let gpu_badge_color = if r.gpu_hardware.starts_with("Eco") || r.gpu_hardware.contains("sleeping")
-    {
-        Color::Green
-    } else if r.gpu_hardware.starts_with("Ultimate") {
-        Color::Cyan
-    } else {
-        Color::Yellow
-    };
+    let gpu_badge_color =
+        if r.gpu_hardware.starts_with("Eco") || r.gpu_hardware.contains("sleeping") {
+            Color::Green
+        } else if r.gpu_hardware.starts_with("Ultimate") {
+            Color::Cyan
+        } else {
+            Color::Yellow
+        };
 
     let bat_pct = r
         .battery_pct
@@ -659,7 +744,10 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
                 .add_modifier(Modifier::BOLD),
         ),
         Span::raw("  Power: "),
-        Span::styled(&r.power_source, Style::default().add_modifier(Modifier::BOLD)),
+        Span::styled(
+            &r.power_source,
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
         Span::raw(format!(
             "  |  Bat: {bat_pct} ({}, {bat_w})",
             r.battery_status.as_deref().unwrap_or("?")
@@ -673,11 +761,9 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
         ),
     ]);
 
-    let mut line2_spans = vec![
-        Span::raw(format!(
-            " CPU: {cpu_t} (APU PPT {apu_w})  |  iGPU: {igpu_t}  |  Fans: CPU {cpu_rpm} RPM / GPU {gpu_rpm} RPM"
-        )),
-    ];
+    let mut line2_spans = vec![Span::raw(format!(
+        " CPU: {cpu_t} (APU PPT {apu_w})  |  iGPU: {igpu_t}  |  Fans: CPU {cpu_rpm} RPM / GPU {gpu_rpm} RPM"
+    ))];
     if !r.dgpu_apps.is_empty() {
         line2_spans.push(Span::raw("  |  dGPU Apps: "));
         line2_spans.push(Span::styled(
@@ -687,7 +773,7 @@ fn draw_header(f: &mut Frame, app: &App, area: Rect) {
     }
 
     let block = Block::default()
-        .title(" ASUS ROG Zephyrus G14 (GA403WR) ")
+        .title(format!(" {} ", r.model_name))
         .borders(Borders::ALL)
         .border_style(Style::default().fg(Color::DarkGray));
 
@@ -738,7 +824,12 @@ fn draw_auto_panel(f: &mut Frame, app: &App, area: Rect) {
 fn draw_cpu_panel(f: &mut Frame, app: &App, area: Rect) {
     let active = app.active_panel == 1;
     let lines = vec![
-        render_labeled_pills("Profile    ", &PROFILES, app.profile_idx, active && app.cpu_row == 0),
+        render_labeled_pills(
+            "Profile    ",
+            &PROFILES,
+            app.profile_idx,
+            active && app.cpu_row == 0,
+        ),
         render_bool_row("CPU Boost  ", app.boost_on, active && app.cpu_row == 1),
         render_slider_row("PPT SPL    ", app.ppt_spl, "W", active && app.cpu_row == 2),
         render_slider_row("PPT SPPT   ", app.ppt_sppt, "W", active && app.cpu_row == 3),
@@ -751,7 +842,12 @@ fn draw_cpu_panel(f: &mut Frame, app: &App, area: Rect) {
 
 fn draw_display_battery_panel(f: &mut Frame, app: &App, area: Rect) {
     let active = app.active_panel == 2;
-    let hz_labels = ["60Hz", "120Hz"];
+    let hz_owned: Vec<String> = app
+        .refresh_rates
+        .iter()
+        .map(|hz| format!("{hz}Hz"))
+        .collect();
+    let hz_labels: Vec<&str> = hz_owned.iter().map(String::as_str).collect();
     let bat_labels = ["60%", "80%", "100%"];
     let disp_now = app
         .report
@@ -809,7 +905,11 @@ fn draw_lighting_panel(f: &mut Frame, app: &App, area: Rect) {
             app.slash_idx,
             active && app.light_row == 2,
         ),
-        render_bool_row("Boot Sound ", app.boot_sound_on, active && app.light_row == 3),
+        render_bool_row(
+            "Boot Sound ",
+            app.boot_sound_on,
+            active && app.light_row == 3,
+        ),
     ];
     let p = Paragraph::new(lines).block(panel_block("[4] Lighting & Extras", active));
     f.render_widget(p, area);
@@ -900,7 +1000,9 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
     let lines = vec![
         Line::from(Span::styled(format!(" {}", app.status_msg), status_style)),
         Line::from(Span::styled(
-            format!(" Tab/1-6: panel · ↑/↓: item · ←/→: value · Enter: apply · r: refresh · {quit_hint}"),
+            format!(
+                " Tab/1-6: panel · ↑/↓: item · ←/→: value · Enter: apply · r: refresh · {quit_hint}"
+            ),
             Style::default().fg(Color::DarkGray),
         )),
     ];
@@ -957,7 +1059,12 @@ fn render_pills<'a>(items: &[&'a str], idx: usize, focused: bool, leading_space:
     Line::from(spans)
 }
 
-fn render_labeled_pills<'a>(label: &'a str, items: &[&'a str], idx: usize, focused: bool) -> Line<'a> {
+fn render_labeled_pills<'a>(
+    label: &'a str,
+    items: &[&'a str],
+    idx: usize,
+    focused: bool,
+) -> Line<'a> {
     let prefix = if focused { "▸" } else { " " };
     let label_style = if focused {
         Style::default()
@@ -1061,21 +1168,24 @@ fn hide_hypr_scratchpad() {
     }
 }
 
-fn sudo_bin() -> std::path::PathBuf {
-    let installed = Path::new("/usr/local/bin/ghelper");
-    if installed.is_file() {
-        installed.to_path_buf()
-    } else {
-        std::env::current_exe().unwrap_or_else(|_| installed.to_path_buf())
-    }
+fn parse_hz_from_display(display: &str) -> Option<u32> {
+    let (_, after_at) = display.split_once('@')?;
+    let digits: String = after_at
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    digits.parse().ok()
 }
 
 fn run_root_captured(args: &[&str]) -> ActionResult {
     let output = if unsafe { libc::geteuid() } == 0 {
-        Command::new(sudo_bin()).arg("root").args(args).output()
+        Command::new(sudo_binary_path())
+            .arg("root")
+            .args(args)
+            .output()
     } else {
         Command::new("/usr/bin/sudo")
-            .arg(sudo_bin())
+            .arg(sudo_binary_path())
             .arg("root")
             .args(args)
             .output()
@@ -1214,18 +1324,20 @@ fn execute_action(action: Action) -> ActionResult {
                 },
             }
         }
-        Action::BatteryOneshot => match DbusClient::system().and_then(|d| d.oneshot_full_charge()) {
-            Ok(()) => ActionResult {
-                ok: true,
-                message: "One-shot 100% charge requested.".into(),
-                refresh_external: false,
-            },
-            Err(e) => ActionResult {
-                ok: false,
-                message: format!("One-shot error: {e}"),
-                refresh_external: false,
-            },
-        },
+        Action::BatteryOneshot => {
+            match DbusClient::system().and_then(|d| d.oneshot_full_charge()) {
+                Ok(()) => ActionResult {
+                    ok: true,
+                    message: "One-shot 100% charge requested.".into(),
+                    refresh_external: false,
+                },
+                Err(e) => ActionResult {
+                    ok: false,
+                    message: format!("One-shot error: {e}"),
+                    refresh_external: false,
+                },
+            }
+        }
         Action::KbdLevel(lvl) => run_asusctl_captured(
             &["leds", "set", lvl],
             &format!("Keyboard brightness set to {lvl}."),

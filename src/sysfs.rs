@@ -2,12 +2,11 @@ use anyhow::{Context, Result, bail};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const DEFAULT_DGPU: &str = "0000:64:00.0";
-pub const DEFAULT_AUDIO: &str = "0000:64:00.1";
-pub const DEFAULT_BRIDGE: &str = "0000:00:03.1";
 pub const NVIDIA_VENDOR: &str = "0x10de";
 pub const AMD_VENDOR: &str = "0x1002";
+pub const INTEL_VENDOR: &str = "0x8086";
 
+const DGPU_STATE_REL: &str = "run/ghelper-dgpu.state";
 const NVIDIA_MODULE_NAMES: [&str; 4] = ["nvidia", "nvidia_drm", "nvidia_modeset", "nvidia_uvm"];
 
 #[derive(Debug, Clone)]
@@ -64,10 +63,22 @@ impl SysRoot {
         self.path(rel).exists()
     }
 
+    pub fn machine_name(&self) -> String {
+        let raw = self
+            .read_trim("sys/class/dmi/id/product_name")
+            .or_else(|| self.read_trim("sys/class/dmi/id/board_name"));
+        match raw {
+            Some(name) => clean_dmi_name(&name),
+            None => "ASUS ROG Laptop".into(),
+        }
+    }
+
     pub fn detect_dgpu_pci(&self) -> DgpuTopology {
         let devices = self.path("sys/bus/pci/devices");
         if let Ok(entries) = fs::read_dir(&devices) {
-            for entry in entries.flatten() {
+            let mut entries: Vec<_> = entries.flatten().collect();
+            entries.sort_by_key(|e| e.file_name());
+            for entry in entries {
                 let path = entry.path();
                 let vendor = fs::read_to_string(path.join("vendor"))
                     .ok()
@@ -80,7 +91,7 @@ impl SysRoot {
                 {
                     let pci_addr = entry.file_name().to_string_lossy().into_owned();
                     let audio_addr = sibling_function(&pci_addr, 1);
-                    let bridge_addr = parent_bridge(&path).unwrap_or_else(|| DEFAULT_BRIDGE.into());
+                    let bridge_addr = parent_bridge(&path);
                     return DgpuTopology {
                         pci_addr,
                         audio_addr,
@@ -90,18 +101,62 @@ impl SysRoot {
                 }
             }
         }
+        if let Some(cached) = self.load_cached_dgpu_topology() {
+            return cached;
+        }
         DgpuTopology {
-            pci_addr: DEFAULT_DGPU.into(),
-            audio_addr: DEFAULT_AUDIO.into(),
-            bridge_addr: DEFAULT_BRIDGE.into(),
+            pci_addr: String::new(),
+            audio_addr: String::new(),
+            bridge_addr: None,
             present: false,
         }
+    }
+
+    pub fn save_dgpu_topology(&self, topo: &DgpuTopology) {
+        if topo.pci_addr.is_empty() {
+            return;
+        }
+        let path = self.path(DGPU_STATE_REL);
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let bridge = topo.bridge_addr.as_deref().unwrap_or("");
+        let contents = format!("{}\n{}\n{}\n", topo.pci_addr, topo.audio_addr, bridge);
+        let _ = fs::write(path, contents);
+    }
+
+    fn load_cached_dgpu_topology(&self) -> Option<DgpuTopology> {
+        let text = fs::read_to_string(self.path(DGPU_STATE_REL)).ok()?;
+        let mut lines = text.lines();
+        let pci_addr = lines.next()?.trim().to_string();
+        if pci_addr.is_empty() {
+            return None;
+        }
+        let audio_addr = lines
+            .next()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| sibling_function(&pci_addr, 1));
+        let bridge_addr = lines
+            .next()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        Some(DgpuTopology {
+            pci_addr,
+            audio_addr,
+            bridge_addr,
+            present: false,
+        })
     }
 
     pub fn detect_igpu_pci(&self) -> Option<String> {
         let devices = self.path("sys/bus/pci/devices");
         let entries = fs::read_dir(devices).ok()?;
-        for entry in entries.flatten() {
+        let mut entries: Vec<_> = entries.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
             let path = entry.path();
             let vendor = fs::read_to_string(path.join("vendor"))
                 .ok()
@@ -109,7 +164,7 @@ impl SysRoot {
             let class = fs::read_to_string(path.join("class"))
                 .ok()
                 .map(|s| s.trim().to_string());
-            if vendor.as_deref() == Some(AMD_VENDOR)
+            if matches!(vendor.as_deref(), Some(AMD_VENDOR | INTEL_VENDOR))
                 && class.as_deref().is_some_and(|c| c.starts_with("0x03"))
             {
                 return Some(entry.file_name().to_string_lossy().into_owned());
@@ -197,25 +252,22 @@ impl SysRoot {
 
     pub fn battery_info(&self) -> Option<BatteryInfo> {
         let dir = self.path("sys/class/power_supply");
-        let bat = {
-            let preferred = dir.join("BAT1");
-            if preferred.join("type").exists()
-                || self
-                    .read_trim("sys/class/power_supply/BAT1/capacity")
-                    .is_some()
-            {
-                preferred
-            } else {
-                fs::read_dir(&dir).ok()?.flatten().find_map(|e| {
+        let bat = ["BAT1", "BAT0"]
+            .into_iter()
+            .map(|name| dir.join(name))
+            .find(|p| p.join("type").exists() || p.join("capacity").exists())
+            .or_else(|| {
+                let mut entries: Vec<_> = fs::read_dir(&dir).ok()?.flatten().collect();
+                entries.sort_by_key(|e| e.file_name());
+                entries.into_iter().find_map(|e| {
                     let ty = fs::read_to_string(e.path().join("type")).ok()?;
                     if ty.trim() == "Battery" {
                         Some(e.path())
                     } else {
                         None
                     }
-                })?
-            }
-        };
+                })
+            })?;
         let read = |name: &str| {
             fs::read_to_string(bat.join(name))
                 .ok()
@@ -238,6 +290,9 @@ impl SysRoot {
     }
 
     pub fn gpu_runtime_state(&self, pci: &str) -> GpuRuntimeState {
+        if pci.is_empty() {
+            return GpuRuntimeState::Absent;
+        }
         let base = format!("sys/bus/pci/devices/{pci}");
         if !self.exists(&base) {
             return GpuRuntimeState::Absent;
@@ -261,7 +316,9 @@ impl SysRoot {
         let Ok(entries) = fs::read_dir(dir) else {
             return readings;
         };
-        for entry in entries.flatten() {
+        let mut entries: Vec<_> = entries.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
             let path = entry.path();
             let name = fs::read_to_string(path.join("name"))
                 .ok()
@@ -270,14 +327,28 @@ impl SysRoot {
                 Some("k10temp") => {
                     readings.cpu_temp_c = read_milli_c(&path.join("temp1_input"));
                 }
+                Some("coretemp") if readings.cpu_temp_c.is_none() => {
+                    readings.cpu_temp_c = read_milli_c(&path.join("temp1_input"));
+                }
                 Some("amdgpu") => {
                     readings.igpu_temp_c = read_milli_c(&path.join("temp1_input"));
                     readings.apu_power_w = read_microwatts_w(&path.join("power1_input"))
                         .or_else(|| read_microwatts_w(&path.join("power1_average")));
                 }
+                Some("i915" | "xe") if readings.igpu_temp_c.is_none() => {
+                    readings.igpu_temp_c = read_milli_c(&path.join("temp1_input"));
+                }
                 Some("asus") => {
                     readings.cpu_fan_rpm = read_u32(&path.join("fan1_input"));
                     readings.gpu_fan_rpm = read_u32(&path.join("fan2_input"));
+                }
+                Some("asus-ec-sensors") => {
+                    if readings.cpu_fan_rpm.is_none() {
+                        readings.cpu_fan_rpm = read_u32(&path.join("fan1_input"));
+                    }
+                    if readings.gpu_fan_rpm.is_none() {
+                        readings.gpu_fan_rpm = read_u32(&path.join("fan2_input"));
+                    }
                 }
                 _ => {}
             }
@@ -286,14 +357,30 @@ impl SysRoot {
     }
 
     pub fn read_cpu_boost(&self) -> Option<bool> {
-        self.read_trim("sys/devices/system/cpu/cpufreq/boost")
-            .map(|s| s == "1")
+        if let Some(s) = self.read_trim("sys/devices/system/cpu/cpufreq/boost") {
+            return Some(s == "1");
+        }
+        if let Some(s) = self.read_trim("sys/devices/system/cpu/intel_pstate/no_turbo") {
+            return Some(s == "0");
+        }
+        None
     }
 
     pub fn write_cpu_boost(&self, on: bool) -> Result<()> {
-        self.write_str(
-            "sys/devices/system/cpu/cpufreq/boost",
-            if on { "1\n" } else { "0\n" },
+        if self.exists("sys/devices/system/cpu/cpufreq/boost") {
+            return self.write_str(
+                "sys/devices/system/cpu/cpufreq/boost",
+                if on { "1\n" } else { "0\n" },
+            );
+        }
+        if self.exists("sys/devices/system/cpu/intel_pstate/no_turbo") {
+            return self.write_str(
+                "sys/devices/system/cpu/intel_pstate/no_turbo",
+                if on { "0\n" } else { "1\n" },
+            );
+        }
+        bail!(
+            "CPU boost control not found in sysfs (neither cpufreq/boost nor intel_pstate/no_turbo)"
         )
     }
 
@@ -309,6 +396,9 @@ impl SysRoot {
     }
 
     pub fn pci_driver(&self, pci: &str) -> Option<String> {
+        if pci.is_empty() {
+            return None;
+        }
         let link = self.path(format!("sys/bus/pci/devices/{pci}/driver"));
         fs::read_link(link)
             .ok()
@@ -316,6 +406,9 @@ impl SysRoot {
     }
 
     pub fn unbind_pci(&self, pci: &str) -> Result<()> {
+        if pci.is_empty() {
+            return Ok(());
+        }
         let rel = format!("sys/bus/pci/devices/{pci}/driver/unbind");
         if self.exists(&rel) {
             self.write_str(&rel, &format!("{pci}\n"))?;
@@ -324,6 +417,9 @@ impl SysRoot {
     }
 
     pub fn remove_pci(&self, pci: &str) -> Result<()> {
+        if pci.is_empty() {
+            return Ok(());
+        }
         let rel = format!("sys/bus/pci/devices/{pci}/remove");
         if self.exists(&rel) {
             self.write_str(&rel, "1\n")?;
@@ -331,16 +427,22 @@ impl SysRoot {
         Ok(())
     }
 
-    pub fn rescan_pci(&self, bridge: &str) -> Result<()> {
-        let bridge_rel = format!("sys/bus/pci/devices/{bridge}/rescan");
-        if self.exists(&bridge_rel) {
-            self.write_str(&bridge_rel, "1\n")
-        } else {
-            self.write_str("sys/bus/pci/rescan", "1\n")
+    pub fn rescan_pci(&self, bridge: Option<&str>) -> Result<()> {
+        if let Some(bridge) = bridge
+            && !bridge.is_empty()
+        {
+            let bridge_rel = format!("sys/bus/pci/devices/{bridge}/rescan");
+            if self.exists(&bridge_rel) {
+                return self.write_str(&bridge_rel, "1\n");
+            }
         }
+        self.write_str("sys/bus/pci/rescan", "1\n")
     }
 
     pub fn set_power_control_auto(&self, pci: &str) -> Result<()> {
+        if pci.is_empty() {
+            return Ok(());
+        }
         let rel = format!("sys/bus/pci/devices/{pci}/power/control");
         if self.exists(&rel) {
             self.write_str(&rel, "auto\n")?;
@@ -364,7 +466,7 @@ impl SysRoot {
 pub struct DgpuTopology {
     pub pci_addr: String,
     pub audio_addr: String,
-    pub bridge_addr: String,
+    pub bridge_addr: Option<String>,
     pub present: bool,
 }
 
@@ -479,6 +581,22 @@ fn read_microwatts_w(path: &Path) -> Option<f32> {
         .ok()
         .and_then(|s| s.trim().parse::<f32>().ok())
         .map(|v| v / 1_000_000.0)
+}
+
+fn clean_dmi_name(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return "ASUS ROG Laptop".into();
+    }
+    // ASUS DMI product_name often ends in a duplicated model token like `GA403WR_GA403WR`.
+    if let Some((prefix, last)) = trimmed.rsplit_once(' ')
+        && let Some((a, b)) = last.split_once('_')
+        && !a.is_empty()
+        && a == b
+    {
+        return format!("{prefix} {a}");
+    }
+    trimmed.to_string()
 }
 
 fn read_u32(path: &Path) -> Option<u32> {

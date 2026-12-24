@@ -17,7 +17,8 @@ use std::process::Command;
 #[derive(Parser, Debug)]
 #[command(
     name = "ghelper",
-    about = "G-Helper for Linux — ASUS ROG Zephyrus G14 (GA403WR: HX 370 + RTX 5070 Ti)",
+    version,
+    about = "G-Helper for Linux — CLI, TUI, and GPU/power controller for ASUS ROG laptops",
     disable_help_subcommand = false
 )]
 struct Cli {
@@ -62,7 +63,7 @@ enum Commands {
         #[arg(long)]
         reboot: bool,
     },
-    /// Launch a command on the NVIDIA dGPU via prime-run
+    /// Launch a command on the NVIDIA dGPU via PRIME offload
     Run {
         #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
         cmd: Vec<String>,
@@ -81,7 +82,7 @@ enum Commands {
         action: Option<String>,
         value: Option<u8>,
     },
-    /// Internal OLED refresh rate
+    /// Internal display refresh rate (Hz)
     Refresh { action: Option<String> },
     /// ASUS Panel Overdrive
     Overdrive { action: Option<String> },
@@ -230,9 +231,9 @@ fn gpu_cmd(sys: &SysRoot, cmd: GpuCmd) -> Result<()> {
             let topo = sys.detect_dgpu_pci();
             let apps = find_dgpu_processes(sys, &topo.pci_addr);
             if apps.is_empty() {
-                println!("No processes are currently using the RTX 5070 Ti.");
+                println!("No processes are currently using the NVIDIA dGPU.");
             } else {
-                println!("Processes using RTX 5070 Ti:");
+                println!("Processes using NVIDIA dGPU:");
                 for p in apps {
                     println!("  - {}({})", p.comm, p.pid);
                 }
@@ -244,13 +245,20 @@ fn gpu_cmd(sys: &SysRoot, cmd: GpuCmd) -> Result<()> {
     }
 }
 
-fn sudo_binary_path() -> std::path::PathBuf {
-    let installed = std::path::Path::new("/usr/local/bin/ghelper");
-    if installed.is_file() {
-        installed.to_path_buf()
-    } else {
-        std::env::current_exe().unwrap_or_else(|_| installed.to_path_buf())
+pub fn sudo_binary_path() -> std::path::PathBuf {
+    const TRUSTED_PATHS: [&str; 2] = ["/usr/local/bin/ghelper", "/usr/bin/ghelper"];
+    if let Ok(exe) = std::env::current_exe()
+        && TRUSTED_PATHS.iter().any(|p| exe == std::path::Path::new(p))
+    {
+        return exe;
     }
+    for candidate in TRUSTED_PATHS {
+        let path = std::path::Path::new(candidate);
+        if path.is_file() {
+            return path.to_path_buf();
+        }
+    }
+    std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from(TRUSTED_PATHS[0]))
 }
 
 fn invoke_root(args: &[&str], force: bool, reboot: bool) -> Result<()> {
@@ -372,18 +380,31 @@ fn run_on_dgpu(sys: &SysRoot, cmd: &[String]) -> Result<()> {
     let dgpu_dis = sys.armoury_i32("dgpu_disable").unwrap_or(0);
     let topo = sys.detect_dgpu_pci();
     if dgpu_dis == 1 || !topo.present {
-        eprintln!("Error: RTX 5070 Ti is currently powered off (Eco mode).");
+        eprintln!("Error: NVIDIA dGPU is currently powered off (Eco mode).");
         eprintln!("Plug into AC power (in Optimized mode) or run 'ghelper gpu standard' first.");
         std::process::exit(1);
     }
-    let err = Command::new("/usr/bin/prime-run")
-        .args(cmd)
-        .env(
-            "__EGL_VENDOR_LIBRARY_FILENAMES",
-            "/usr/share/glvnd/egl_vendor.d/10_nvidia.json:/usr/share/glvnd/egl_vendor.d/50_mesa.json",
-        )
+    const EGL_VENDORS: &str =
+        "/usr/share/glvnd/egl_vendor.d/10_nvidia.json:/usr/share/glvnd/egl_vendor.d/50_mesa.json";
+    if std::path::Path::new("/usr/bin/prime-run").is_file() {
+        let err = Command::new("/usr/bin/prime-run")
+            .args(cmd)
+            .env("__EGL_VENDOR_LIBRARY_FILENAMES", EGL_VENDORS)
+            .exec();
+        return Err(err).context("failed to exec /usr/bin/prime-run");
+    }
+    let Some((program, args)) = cmd.split_first() else {
+        bail!("Usage: ghelper run <command...>");
+    };
+    let err = Command::new(program)
+        .args(args)
+        .env("__NV_PRIME_RENDER_OFFLOAD", "1")
+        .env("__NV_PRIME_RENDER_OFFLOAD_PROVIDER", "NVIDIA-G0")
+        .env("__GLX_VENDOR_LIBRARY_NAME", "nvidia")
+        .env("__VK_LAYER_NV_optimus", "NVIDIA_only")
+        .env("__EGL_VENDOR_LIBRARY_FILENAMES", EGL_VENDORS)
         .exec();
-    Err(err).context("failed to exec prime-run")
+    Err(err).with_context(|| format!("failed to exec {program}"))
 }
 
 fn profile_cmd(action: &str) -> Result<()> {
@@ -527,10 +548,21 @@ fn refresh_cmd(action: &str) -> Result<()> {
             let mon = query_edp_monitor()?;
             println!("Monitor {}:", mon.name);
             println!("\t{}", mon.mode_line);
+            if !mon.available_rates.is_empty() {
+                let rates = mon
+                    .available_rates
+                    .iter()
+                    .map(|r| format!("{r}Hz"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                println!("\tavailable: {rates}");
+            }
             Ok(())
         }
-        "60" | "120" => set_refresh_hz(action.parse()?),
-        _ => bail!("Usage: ghelper refresh [status|60|120]"),
+        other => match other.parse::<u32>() {
+            Ok(hz) => set_refresh_hz(hz),
+            Err(_) => bail!("Usage: ghelper refresh [status|<hz>] (e.g. 60, 120, 165, 240)"),
+        },
     }
 }
 

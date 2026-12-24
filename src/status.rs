@@ -10,6 +10,7 @@ use std::process::Command;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct StatusReport {
+    pub model_name: String,
     pub power_source: String,
     pub on_ac: bool,
     pub battery_pct: Option<u32>,
@@ -115,6 +116,7 @@ fn collect_with_options(sys: &SysRoot, query_external_cli: bool) -> StatusReport
     };
 
     StatusReport {
+        model_name: sys.machine_name(),
         power_source: power.label(),
         on_ac: !matches!(power, PowerSource::Battery),
         battery_pct: battery.as_ref().map(|b| b.capacity_pct),
@@ -181,7 +183,7 @@ fn print_dashboard(r: &StatusReport) {
         yellow
     };
 
-    println!("{bold}G-Helper — ASUS ROG Zephyrus G14 (GA403WR){reset}");
+    println!("{bold}G-Helper — {}{reset}", r.model_name);
     println!("{dim}──────────────────────────────────────────────────────────{reset}");
     println!("  {:<14} {bold}{}{reset}", "Power:", r.power_source);
     println!(
@@ -288,24 +290,24 @@ fn describe_gpu(
     nvidia_smi: Option<&str>,
 ) -> String {
     if mux == 0 {
-        return "Ultimate (Hardware MUX -> RTX 5070 Ti)".into();
+        return "Ultimate (Hardware MUX -> NVIDIA dGPU)".into();
     }
     match runtime {
         GpuRuntimeState::Absent if dgpu_disable == 1 => {
-            "Eco (RTX 5070 Ti powered OFF — AMD Radeon 890M only)".into()
+            "Eco (NVIDIA dGPU powered OFF — iGPU only)".into()
         }
         GpuRuntimeState::Suspended { power_state } => {
-            format!("Standard / Hybrid (RTX 5070 Ti sleeping in {power_state} / ~0W)")
+            format!("Standard / Hybrid (NVIDIA dGPU sleeping in {power_state} / ~0W)")
         }
         GpuRuntimeState::Active { power_state } => {
             if let Some(extra) = nvidia_smi {
-                format!("Standard / Hybrid (RTX 5070 Ti active {power_state}: {extra})")
+                format!("Standard / Hybrid (NVIDIA dGPU active {power_state}: {extra})")
             } else {
-                format!("Standard / Hybrid (RTX 5070 Ti active / {power_state})")
+                format!("Standard / Hybrid (NVIDIA dGPU active / {power_state})")
             }
         }
         GpuRuntimeState::Absent => format!("Transitional (dgpu_disable={dgpu_disable})"),
-        GpuRuntimeState::Unknown => "Standard / Hybrid (RTX 5070 Ti state unknown)".into(),
+        GpuRuntimeState::Unknown => "Standard / Hybrid (NVIDIA dGPU state unknown)".into(),
     }
 }
 

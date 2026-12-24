@@ -3,7 +3,8 @@
   "id": "pranav.ghelper",
   "name": "G-Helper",
   "version": "1.0.0",
-  "author": "pranav",
+  "author": "Pranav Bhatkhande",
+  "license": "0BSD",
   "description": "ASUS ROG GPU mode, performance profile, telemetry, and quick controls powered by ghelper-rs",
   "kinds": ["bar-widget"],
   "entryPoints": {

@@ -2,8 +2,14 @@
 name = "ghelper"
 version = "0.1.0"
 edition = "2024"
-description = "G-Helper CLI & power/GPU controller for ASUS ROG laptops on Linux"
-license = "GPL-3.0-only"
+rust-version = "1.85"
+authors = ["Pranav Bhatkhande <pranavbhatkhande@gmail.com>"]
+description = "Lightweight CLI, interactive TUI, and GPU/power controller for ASUS ROG laptops on Linux"
+license = "0BSD"
+readme = "README.md"
+repository = "https://github.com/pranavbhatkhande/ghelper-rs"
+keywords = ["asus", "rog", "linux", "gpu", "power"]
+categories = ["command-line-utilities", "hardware-support"]
 
 [lib]
 name = "ghelper"

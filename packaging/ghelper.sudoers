@@ -1,2 +1,4 @@
 # Narrow NOPASSWD entrypoint only. Do not grant `ghelper *`.
+# On Debian/Ubuntu systems without a `wheel` group, replace `%wheel` with `%sudo`
+# (packaging/install.sh handles this automatically).
 %wheel ALL=(root) NOPASSWD: /usr/local/bin/ghelper root *

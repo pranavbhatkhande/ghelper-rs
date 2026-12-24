@@ -58,9 +58,9 @@ fn pci_discovery_present_and_absent() {
     let (tmp, sys) = mock_root();
     let absent = sys.detect_dgpu_pci();
     assert!(!absent.present);
-    assert_eq!(absent.pci_addr, "0000:64:00.0");
-    assert_eq!(absent.audio_addr, "0000:64:00.1");
-    assert_eq!(absent.bridge_addr, "0000:00:03.1");
+    assert!(absent.pci_addr.is_empty());
+    assert!(absent.audio_addr.is_empty());
+    assert!(absent.bridge_addr.is_none());
 
     add_pci(
         tmp.path(),
@@ -74,8 +74,17 @@ fn pci_discovery_present_and_absent() {
     assert!(present.present);
     assert_eq!(present.pci_addr, "0000:64:00.0");
     assert_eq!(present.audio_addr, "0000:64:00.1");
-    assert_eq!(present.bridge_addr, "0000:00:03.1");
+    assert_eq!(present.bridge_addr.as_deref(), Some("0000:00:03.1"));
     assert_eq!(sys.detect_igpu_pci().as_deref(), Some("0000:65:00.0"));
+
+    // Cached topology is preserved across Eco PCI removal.
+    sys.save_dgpu_topology(&present);
+    fs::remove_file(tmp.path().join("sys/bus/pci/devices/0000:64:00.0")).unwrap();
+    let cached = sys.detect_dgpu_pci();
+    assert!(!cached.present);
+    assert_eq!(cached.pci_addr, "0000:64:00.0");
+    assert_eq!(cached.audio_addr, "0000:64:00.1");
+    assert_eq!(cached.bridge_addr.as_deref(), Some("0000:00:03.1"));
 }
 
 #[test]
@@ -230,7 +239,11 @@ fn config_toml_round_trip_and_validation() {
     assert_eq!(loaded.battery.refresh_hz, Some(60));
     assert_eq!(loaded.ac.refresh_hz, Some(120));
 
-    cfg.ac.refresh_hz = Some(90);
+    cfg.ac.refresh_hz = Some(240);
+    assert!(cfg.validate().is_ok());
+    cfg.ac.refresh_hz = Some(10);
+    assert!(cfg.validate().is_err());
+    cfg.ac.refresh_hz = Some(999);
     assert!(cfg.validate().is_err());
 }
 
@@ -455,10 +468,7 @@ fn maps_path_handles_deleted_suffix_and_spaces() {
         maps_path("7f00-7f01 rw-s 00000000 00:05 924 /dev/nvidia0 (deleted)"),
         Some("/dev/nvidia0")
     );
-    assert_eq!(
-        maps_path("7f00-7f01 r--p 00000000 00:00 0 [heap]"),
-        None
-    );
+    assert_eq!(maps_path("7f00-7f01 r--p 00000000 00:00 0 [heap]"), None);
 }
 
 #[test]
@@ -468,6 +478,7 @@ Monitor eDP-2 (ID 0):
 \t2880x1800@120.00000 at 0x0
 \tdescription: Samsung Display Corp. ATNA40CU05-0
 \tscale: 1.60
+\tavailableModes: 2880x1800@120.00Hz 2880x1800@60.00Hz 1920x1200@60.00Hz
 \tfocused: yes
 ";
     let mon = parse_edp_monitor(sample).unwrap();
@@ -475,6 +486,7 @@ Monitor eDP-2 (ID 0):
     assert_eq!(mon.resolution, "2880x1800");
     assert_eq!(mon.scale, "1.60");
     assert_eq!(mon.short_mode(), "2880x1800@120Hz");
+    assert_eq!(mon.available_rates, vec![60, 120]);
 }
 
 #[test]
@@ -516,4 +528,101 @@ fn hermetic_status_collect_includes_apu_ppt_and_d3cold() {
     assert!(report.nvidia_smi.is_none());
     assert_eq!(report.igpu_temp_c, Some(42.0));
     assert!((report.apu_power_w.unwrap() - 5.2).abs() < 0.01);
+}
+
+#[test]
+fn intel_hardware_and_dmi_portability() {
+    let (tmp, sys) = mock_root();
+    assert_eq!(sys.machine_name(), "ASUS ROG Laptop");
+
+    write(
+        tmp.path().join("sys/class/dmi/id/product_name"),
+        "ROG Zephyrus G14 GA403WR_GA403WR\n",
+    );
+    assert_eq!(sys.machine_name(), "ROG Zephyrus G14 GA403WR");
+
+    // Intel iGPU, coretemp, xe hwmon, intel_pstate no_turbo, and BAT0 fallback
+    add_pci(tmp.path(), "0000:00:02.0", "0x8086", "0x030000", None);
+    assert_eq!(sys.detect_igpu_pci().as_deref(), Some("0000:00:02.0"));
+
+    write(tmp.path().join("sys/class/hwmon/hwmon0/name"), "coretemp\n");
+    write(
+        tmp.path().join("sys/class/hwmon/hwmon0/temp1_input"),
+        "55000\n",
+    );
+    write(tmp.path().join("sys/class/hwmon/hwmon1/name"), "xe\n");
+    write(
+        tmp.path().join("sys/class/hwmon/hwmon1/temp1_input"),
+        "44000\n",
+    );
+    let sensors = sys.read_hwmon_sensors();
+    assert_eq!(sensors.cpu_temp_c, Some(55.0));
+    assert_eq!(sensors.igpu_temp_c, Some(44.0));
+
+    write(
+        tmp.path()
+            .join("sys/devices/system/cpu/intel_pstate/no_turbo"),
+        "0\n",
+    );
+    assert_eq!(sys.read_cpu_boost(), Some(true));
+    sys.write_cpu_boost(false).unwrap();
+    assert_eq!(sys.read_cpu_boost(), Some(false));
+    assert_eq!(
+        fs::read_to_string(
+            tmp.path()
+                .join("sys/devices/system/cpu/intel_pstate/no_turbo")
+        )
+        .unwrap()
+        .trim(),
+        "1"
+    );
+
+    write(
+        tmp.path().join("sys/class/power_supply/BAT0/type"),
+        "Battery\n",
+    );
+    write(
+        tmp.path().join("sys/class/power_supply/BAT0/capacity"),
+        "77\n",
+    );
+    write(
+        tmp.path().join("sys/class/power_supply/BAT0/status"),
+        "Charging\n",
+    );
+    let bat = sys.battery_info().unwrap();
+    assert_eq!(bat.capacity_pct, 77);
+    assert_eq!(bat.status, "Charging");
+}
+
+#[test]
+fn protected_compositors_cover_major_desktops() {
+    use ghelper::proc_gpu::is_protected_comm;
+    for name in [
+        "Hyprland",
+        "sway",
+        "niri",
+        "kwin_wayland",
+        "gnome-shell",
+        "Xorg",
+        "Xwayland",
+        "sddm",
+        "gdm",
+    ] {
+        assert!(is_protected_comm(name), "{name} should be protected");
+    }
+    assert!(!is_protected_comm("blender"));
+    assert!(!is_protected_comm("python3"));
+}
+
+#[test]
+fn pci_rescan_falls_back_to_global_bus() {
+    let (tmp, sys) = mock_root();
+    write(tmp.path().join("sys/bus/pci/rescan"), "0\n");
+    sys.rescan_pci(None).unwrap();
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("sys/bus/pci/rescan"))
+            .unwrap()
+            .trim(),
+        "1"
+    );
 }

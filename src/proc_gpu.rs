@@ -9,6 +9,7 @@ use std::time::Duration;
 const PROTECTED: &[&str] = &[
     "Hyprland",
     "Xwayland",
+    "Xorg",
     "uwsm",
     "systemd",
     "quickshell",
@@ -16,8 +17,21 @@ const PROTECTED: &[&str] = &[
     "dbus-broker",
     "sddm",
     "gdm",
+    "gdm-wayland-ses",
     "greetd",
+    "lightdm",
+    "ly",
     "login",
+    "sway",
+    "niri",
+    "kwin_wayland",
+    "kwin_x11",
+    "gnome-shell",
+    "mutter",
+    "weston",
+    "river",
+    "wayfire",
+    "labwc",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,12 +134,14 @@ fn target_devices(sys: &SysRoot, dgpu_pci: &str) -> HashSet<String> {
             insert_path_forms(&mut targets, &path);
         }
     }
-    for suffix in ["card", "render"] {
-        let by_path = sys.path(format!("dev/dri/by-path/pci-{dgpu_pci}-{suffix}"));
-        if by_path.exists() {
-            insert_path_forms(&mut targets, &by_path);
-            if let Ok(canon) = fs::canonicalize(&by_path) {
-                insert_path_forms(&mut targets, &canon);
+    if !dgpu_pci.is_empty() {
+        for suffix in ["card", "render"] {
+            let by_path = sys.path(format!("dev/dri/by-path/pci-{dgpu_pci}-{suffix}"));
+            if by_path.exists() {
+                insert_path_forms(&mut targets, &by_path);
+                if let Ok(canon) = fs::canonicalize(&by_path) {
+                    insert_path_forms(&mut targets, &canon);
+                }
             }
         }
     }

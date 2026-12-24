@@ -1,3 +1,4 @@
+use crate::config::{MAX_REFRESH_HZ, MIN_REFRESH_HZ};
 use anyhow::{Context, Result, bail};
 use std::fs;
 use std::process::Command;
@@ -8,6 +9,7 @@ pub struct EdpMonitor {
     pub mode_line: String,
     pub resolution: String,
     pub scale: String,
+    pub available_rates: Vec<u32>,
 }
 
 impl EdpMonitor {
@@ -51,9 +53,9 @@ pub fn parse_edp_monitor(text: &str) -> Option<EdpMonitor> {
                     .next()
                     .and_then(|m| m.split_once('@'))
                     .map(|(res, _)| res.to_string())
-                    .filter(|r| r.contains('x'))
-                    .unwrap_or_else(|| "2880x1800".into());
-                let mut scale = "2".to_string();
+                    .filter(|r| is_valid_resolution(r))?;
+                let mut scale = "1".to_string();
+                let mut available_rates = Vec::new();
                 for detail in lines.by_ref() {
                     let d = detail.trim();
                     if d.starts_with("Monitor ") {
@@ -61,16 +63,32 @@ pub fn parse_edp_monitor(text: &str) -> Option<EdpMonitor> {
                     }
                     if let Some(s) = d.strip_prefix("scale:") {
                         let s = s.trim();
-                        if !s.is_empty() {
+                        if is_valid_scale(s) {
                             scale = s.to_string();
+                        }
+                    } else if let Some(modes) = d.strip_prefix("availableModes:") {
+                        for token in modes.split_whitespace() {
+                            if let Some((res, hz_part)) = token.split_once('@')
+                                && res == resolution
+                                && let Ok(rate) = hz_part.trim_end_matches("Hz").parse::<f64>()
+                            {
+                                let rounded = rate.round() as u32;
+                                if (MIN_REFRESH_HZ..=MAX_REFRESH_HZ).contains(&rounded)
+                                    && !available_rates.contains(&rounded)
+                                {
+                                    available_rates.push(rounded);
+                                }
+                            }
                         }
                     }
                 }
+                available_rates.sort_unstable();
                 return Some(EdpMonitor {
                     name,
                     mode_line,
                     resolution,
                     scale,
+                    available_rates,
                 });
             }
         }
@@ -79,10 +97,10 @@ pub fn parse_edp_monitor(text: &str) -> Option<EdpMonitor> {
 }
 
 pub fn set_refresh_hz(hz: u32) -> Result<()> {
+    if !(MIN_REFRESH_HZ..=MAX_REFRESH_HZ).contains(&hz) {
+        bail!("refresh rate must be between {MIN_REFRESH_HZ} and {MAX_REFRESH_HZ} Hz");
+    }
     if unsafe { libc::geteuid() } == 0 {
-        if hz != 60 && hz != 120 {
-            bail!("refresh rate must be 60 or 120");
-        }
         apply_refresh_for_sessions(hz);
         return Ok(());
     }
@@ -95,10 +113,16 @@ pub fn set_refresh_hz(hz: u32) -> Result<()> {
 }
 
 pub fn set_refresh_hz_quiet(hz: u32) -> Result<EdpMonitor> {
-    if hz != 60 && hz != 120 {
-        bail!("refresh rate must be 60 or 120");
+    if !(MIN_REFRESH_HZ..=MAX_REFRESH_HZ).contains(&hz) {
+        bail!("refresh rate must be between {MIN_REFRESH_HZ} and {MAX_REFRESH_HZ} Hz");
     }
     let mon = query_edp_monitor()?;
+    if !is_safe_monitor_name(&mon.name)
+        || !is_valid_resolution(&mon.resolution)
+        || !is_valid_scale(&mon.scale)
+    {
+        bail!("unexpected monitor descriptor from hyprctl");
+    }
     let lua = format!(
         r#"hl.monitor({{ output = "{}", mode = "{}@{hz}", position = "auto", scale = {} }})"#,
         mon.name, mon.resolution, mon.scale
@@ -154,6 +178,12 @@ pub fn apply_refresh_for_sessions(hz: u32) {
             let Some(mon) = monitors.as_deref().and_then(parse_edp_monitor) else {
                 continue;
             };
+            if !is_safe_monitor_name(&mon.name)
+                || !is_valid_resolution(&mon.resolution)
+                || !is_valid_scale(&mon.scale)
+            {
+                continue;
+            }
             let lua = format!(
                 r#"hl.monitor({{ output = "{}", mode = "{}@{hz}", position = "auto", scale = {} }})"#,
                 mon.name, mon.resolution, mon.scale
@@ -185,6 +215,31 @@ fn run_as_user_hyprctl(
     } else {
         None
     }
+}
+
+fn is_safe_monitor_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 32
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn is_valid_resolution(res: &str) -> bool {
+    let Some((w, h)) = res.split_once('x') else {
+        return false;
+    };
+    !w.is_empty()
+        && !h.is_empty()
+        && w.bytes().all(|b| b.is_ascii_digit())
+        && h.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_valid_scale(scale: &str) -> bool {
+    !scale.is_empty()
+        && scale
+            .parse::<f64>()
+            .is_ok_and(|v| v.is_finite() && v > 0.0 && v <= 10.0)
 }
 
 fn username_for_uid(uid: u32) -> Option<String> {

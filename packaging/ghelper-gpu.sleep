@@ -1,7 +1,8 @@
 #!/bin/bash
-# ASUS Zephyrus G14 quirk: S0ix resume can re-power the dGPU even when Eco
-# mode was active before sleep. Re-apply GPU policy asynchronously (3s settle
-# handled inside `ghelper root apply-power --resume`) so wake-up is never delayed.
+# ASUS ROG S0ix resume quirk: some models re-power the NVIDIA dGPU during
+# resume even when Eco mode was active before suspend. Re-apply GPU policy
+# asynchronously (3 s settle handled inside `ghelper root apply-power --resume`)
+# so system wake-up is never delayed.
 
 case "${1:-}" in
   post)

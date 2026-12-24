@@ -1,13 +1,20 @@
-# Maintainer: ghelper-rs
+# Maintainer: Pranav Bhatkhande <pranavbhatkhande@gmail.com>
 pkgname=ghelper
 pkgver=0.1.0
 pkgrel=1
-pkgdesc="G-Helper CLI and power/GPU controller for ASUS ROG laptops on Linux"
+pkgdesc="Lightweight CLI, TUI, and GPU/power controller for ASUS ROG laptops on Linux"
 arch=('x86_64')
-url="https://github.com/seerge/g-helper"
-license=('GPL-3.0-only')
+url="https://github.com/pranavbhatkhande/ghelper-rs"
+license=('0BSD')
 depends=('dbus' 'systemd')
 makedepends=('cargo')
+optdepends=(
+  'asusctl: ASUS platform profiles, fan curves, keyboard Aura, and Slash LED control'
+  'power-profiles-daemon: synchronized desktop power profiles'
+  'nvidia-prime: prime-run wrapper for GPU offload'
+  'hyprland: internal display refresh rate switching and scratchpad TUI'
+  'libnotify: desktop notifications on AC/battery GPU mode changes'
+)
 backup=('etc/ghelper/config.toml')
 options=('!lto')
 
@@ -16,13 +23,28 @@ build() {
   cargo build --release --locked
 }
 
+check() {
+  cd "$startdir/.."
+  cargo test --locked
+}
+
 package() {
   cd "$startdir/.."
-  install -Dm755 "target/release/ghelper" "$pkgdir/usr/local/bin/ghelper"
+  install -Dm755 "target/release/ghelper" "$pkgdir/usr/bin/ghelper"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 packaging/config.toml "$pkgdir/etc/ghelper/config.toml"
-  install -Dm644 packaging/72-ghelper-no-dgpu-seat.rules "$pkgdir/etc/udev/rules.d/72-ghelper-no-dgpu-seat.rules"
-  install -Dm644 packaging/99-ghelper-power.rules "$pkgdir/etc/udev/rules.d/99-ghelper-power.rules"
-  install -Dm644 packaging/ghelper-boot.service "$pkgdir/etc/systemd/system/ghelper-boot.service"
-  install -Dm755 packaging/ghelper-gpu.sleep "$pkgdir/usr/lib/systemd/system-sleep/ghelper-gpu"
-  install -Dm440 packaging/ghelper.sudoers "$pkgdir/etc/sudoers.d/ghelper"
+  install -Dm644 packaging/72-ghelper-no-dgpu-seat.rules "$pkgdir/usr/lib/udev/rules.d/72-ghelper-no-dgpu-seat.rules"
+
+  sed 's|/usr/local/bin/ghelper|/usr/bin/ghelper|g' packaging/99-ghelper-power.rules \
+    | install -Dm644 /dev/stdin "$pkgdir/usr/lib/udev/rules.d/99-ghelper-power.rules"
+  sed 's|/usr/local/bin/ghelper|/usr/bin/ghelper|g' packaging/ghelper-boot.service \
+    | install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/system/ghelper-boot.service"
+  sed 's|/usr/local/bin/ghelper|/usr/bin/ghelper|g' packaging/ghelper-gpu.sleep \
+    | install -Dm755 /dev/stdin "$pkgdir/usr/lib/systemd/system-sleep/ghelper-gpu"
+
+  install -dm750 "$pkgdir/etc/sudoers.d"
+  sed 's|/usr/local/bin/ghelper|/usr/bin/ghelper|g' packaging/ghelper.sudoers \
+    | install -m440 /dev/stdin "$pkgdir/etc/sudoers.d/ghelper"
+
+  install -Dm644 packaging/20-ghelper-gpu.uwsm "$pkgdir/usr/share/doc/$pkgname/20-ghelper-gpu.uwsm"
 }
